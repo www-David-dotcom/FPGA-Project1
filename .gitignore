@@ -1,3 +1,7 @@
 AGENTS.md
 ._*
 Final Project Description and Data Description
+build/
+.Xil/
+*.jou
+*.log
