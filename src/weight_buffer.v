@@ -60,7 +60,7 @@ endmodule
 // 1 weight per outchannel lane per cycle
 // byte layout:
 // Conv1: 0 to 799
-// Conv2: 800 to 19211
+// Conv2: 800 to 19231
 // Conv3: 19232 to 56095
 // Conv4; 56096 to 129823
 // FC: 129824 to 131103
@@ -152,7 +152,7 @@ module weight_buffer #(
                     // term: position within that channel's weights
                     if(fc_select[lane]) begin
                         oc = offset / 128;
-                        term offset % 128;
+                        term = offset % 128;
                     end else if(dot_length == 25) begin
                         oc = offset / 25;
                         term = offset % 25;
@@ -183,14 +183,14 @@ module weight_buffer #(
 
     always @(posedge clk) begin
         if (rst) begin
-            rst_valid <= 0;
+            rsp_valid <= 0;
             mask_q <= 0;
             address_error <= 0;
         end else begin
             rsp_valid <= fire;
 
             if(fire) mask_q <= req_mask;
-            if(req_vaid && bad_address) address_error <= 1;
+            if(req_valid && bad_address) address_error <= 1;
         end
     end
 

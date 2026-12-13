@@ -13,12 +13,12 @@ module activation_bank #(
 
     // read
     input wire rd0_en, rd1_en,
-    input wire [ROW_WIDTH-1:0] rd0_addr, rd1_addr,,
+    input wire [ROW_WIDTH-1:0] rd0_addr, rd1_addr,
     output reg [7:0] rd0_data, rd1_data,
 
     // write
     input wire wr0_en, wr1_en,
-    input wire [ROW_WODTH-1:0] wr0_addr, wr1_addr,
+    input wire [ROW_WIDTH-1:0] wr0_addr, wr1_addr,
     input wire [7:0] wr0_data, wr1_data
 );
     generate
@@ -134,7 +134,7 @@ module activation_buffer(
     function valid_width;
         input [5:0] width;
         begin
-            valid_width = (wifth == 1 || width == 4 || width == 8 || width == 16 || width == 32);
+            valid_width = (width == 1 || width == 4 || width == 8 || width == 16 || width == 32);
         end
     endfunction
 
@@ -165,7 +165,7 @@ module activation_buffer(
         wr_bad = !valid_width(wr_width);
 
         address = 0;
-        localtion = 0;
+        location = 0;
         bank_number = 0;
 
         for(i = 0;i < 8; i=i+1) begin
@@ -192,7 +192,7 @@ module activation_buffer(
                 if(address >= (rd_buffer ? 18'd8192 : 18'd32768)) rd_bad = 1;
 
                 location = locate(address[14:0], rd_width);
-                bank_number = (29'd0, location[2:0]);
+                bank_number = {29'd0, location[2:0]};
                 lane_bank[i] = location[2:0];
 
                 if(rc[bank_number] == 0) begin
