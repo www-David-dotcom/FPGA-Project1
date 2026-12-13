@@ -27,8 +27,9 @@ module result_writer(
     output wire wr_valid,
     input wire wr_ready,
     output wire wr_buffer,
-    output wire [5:0] wr_width, // 8 separate 18-bit byte addresses
-    output reg [143:0] wr_addr, // 8 separate 8-bit output values
+    output wire [5:0] wr_width, // tensor width used by the buffer's bank mapping
+    output reg [143:0] wr_addr, // 8 separate 18-bit byte addresses
+    output wire [63:0] wr_data, // 8 separate 8-bit quantized output values
     output reg [7:0] wr_mask
 );
     reg [4095:0] sums_q;
@@ -52,12 +53,12 @@ module result_writer(
     assign wr_buffer = buffer_q;
     assign wr_width = width_q;
     assign wr_valid = ((!rst) && busy && (|wr_mask)); // |wr_mask means reduction or (it is 1 if any mask bit is 1)
-    wire write_fire = (wr_valie && wr_ready);
+    wire write_fire = (wr_valid && wr_ready);
 
     // create 8 copies of the requantize module
     genvar g;
     generate
-        for(g = 0; g < 8; g = g = 1) begin: gen_quantizer
+        for(g = 0; g < 8; g = g + 1) begin: gen_quantizer
             wire signed [31:0] selected_sum;
 
             // index = channel * 16 + position
@@ -87,18 +88,21 @@ module result_writer(
         absolute_channel = 0;
         address_value = 0;
 
-        absolute_channel = {24'd0, channel_base_q} + channel_q;
+        // Make both operands 32 bits, so their widths are explicit.
+        absolute_channel = {24'd0, channel_base_q} + {29'd0, channel_q};
 
         // each lane writes a consecutive position WITHIN the same channel
-        for (lane 0; lane < 8; lane = lane + 1) begin
+        for (lane = 0; lane < 8; lane = lane + 1) begin
             position_index = half_q * 8 + lane;
 
             // ignoring unused channels and positions
-            if(busy && channel_mask_q[channel_q] && position_Mask_q[position_index]) begin
+            if(busy && channel_mask_q[channel_q] && position_mask_q[position_index]) begin
                 wr_mask[lane] = 1'b1;
 
                 // tensor layout is c -> y -> x
-                address_value = absolute_channel * plane_q + position_base_q + position_index;
+                // Zero-extension preserves each unsigned size/address value.
+                address_value = absolute_channel * {16'd0, plane_q} +
+                                {16'd0, position_base_q} + position_index;
                 // pack this lane's address into the flattened address list
                 // then activation buffer translates it into bank and row using `locate`
                 wr_addr[18 * lane +: 18] = address_value[17:0];
@@ -156,7 +160,7 @@ module result_writer(
                         half_q <= 1'b0;
 
                         if (channel_q == 3'd7) begin
-                            busy <= 11b0;
+                            busy <= 1'b0;
                             done <= 1'b1;
                         end else begin
                             channel_q <= channel_q + 1'b1;
