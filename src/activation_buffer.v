@@ -280,8 +280,9 @@ module activation_buffer(
                     if (wa0[bank_number]==location[14:3])
                         wr_bad=1;
 
-                end else
+                end else begin
                     wr_bad=1;
+                end
 
                 wc[bank_number]=wc[bank_number]+1;
             end
