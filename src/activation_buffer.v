@@ -4,6 +4,28 @@
 
 `timescale 1ns / 1ps
 
+// the AGU will give 16 activation address in a row to the weight buffer
+// the activation buffer will extract the bytes according to the address
+// then it willgo to the PE array as 16 columns of activations 
+// (PE array is 8 * 16, the 8 comes from weight and the 16 comes from activation)
+// if there's only 1 RAM, one beat can only read 1 bute, which needs 16 beats to get 16 position lanes
+// so we use 
+// 8 banks * 2 read ports per bank
+// so we need a fixed rule when we write to scatter the byte to 8 banks
+// (the `locate` function)
+
+
+
+//activations:
+// input picture (32 * 32 * 1) 1024 B -> buffer B
+// conv1 output (32 * 32 * 32) 32768 B -> buffer A
+// maxpool output (16 * 16 * 32) 8192 B -> buffer B
+// conv2 output (16 * 16 * 64) 16384 B -> buffer A
+// conv3 output (8 * 8 * 64) 4096 B -> buffer B
+// conv4 output (4 * 4 * 128) 2048 B  -> buffer A
+// fc input 1 * 1 * 128 128 B  -> buffer B
+// Using the 2 buffers in turns can do ping-pong actions
+// which means reading from a buffer while writing to another
 
 module activation_bank #(
     parameter integer ROW_WIDTH = 12,
@@ -87,27 +109,32 @@ module activation_buffer(
     // read
     input wire rd_valid,
     output wire rd_ready,
-    input wire rd_buffer,
-    input wire [5:0] rd_width,
-    input wire [287:0] rd_addr,
-    input wire [15:0] rd_zero,
+    input wire rd_buffer, // 0 = A, 1 = B
+    input wire [5:0] rd_width, // 1 / 4 / 8 / 16 / 32
+    input wire [287:0] rd_addr,// 16 * 18 bits
+    input wire [15:0] rd_zero, // whether each lane returns 0
 
     // response
     output reg rsp_valid,
-    output reg [127:0] rsp_data,
+    output reg [127:0] rsp_data, // 16 * 8 bits
 
     // write
     input wire wr_valid,
     output wire wr_ready,
-    input wire wr_buffer,
+    input wire wr_buffer, // 0 = A, 1 = B
     input wire [5:0] wr_width,
-    input wire [143:0] wr_addr,
-    input wire [63:0] wr_data,
-    input wire [7:0] wr_mask,
+    input wire [143:0] wr_addr, // 8 * 18 bits
+    input wire [63:0] wr_data, // 8 * 8 bits
+    input wire [7:0] wr_mask, // which lanes are to be written
 
     output reg access_error
 );
     // translate one logical address into {row, bank}
+    // the "row" here is just a location of a byte
+    // we use the following special rule 
+    // to make sure for every of the 16 address requested by a tile
+    // every bank has only 2 requested addresses, which are in different rows
+    // therefore we can read in one beat instead of facing bank conflict
     function [14:0] locate;
         input [14:0] address;
         input [5:0] width;
@@ -181,56 +208,70 @@ module activation_buffer(
             wd1[i] = 0;
         end
 
+        // read routing
         // assign each activation lane to a bank and one of its 2 ports
         for(i = 0; i < 16; i = i + 1) begin
             lane_bank[i] = 0;
             lane_port[i] = 0;
 
             if(!rd_zero[i]) begin
+                // get 18 bits of address
                 address = rd_addr[18 * i +: 18];
 
+                // check if out of bounds
                 if(address >= (rd_buffer ? 18'd8192 : 18'd32768)) rd_bad = 1;
 
+                // locate to get {row, bank}
                 location = locate(address[14:0], rd_width);
                 bank_number = {29'd0, location[2:0]};
                 lane_bank[i] = location[2:0];
 
+                //rc[bank] means how many read requests have already been allocated to this bank
                 if(rc[bank_number] == 0) begin
+                    // use port 0
                     rden[bank_number][0] = 1;
                     ra0[bank_number] = location[14:3];
                 end else if (rc[bank_number] == 1) begin
+                    // use port 1
                     lane_port[i] = 1;
                     rden[bank_number][1] = 1;
                     ra1[bank_number] = location[14:3];
-                end else rd_bad = 1;
+                end else rd_bad = 1; // cannot finish in one beat
 
                 rc[bank_number] = rc[bank_number] + 1;
             end
         end
 
-        // Route up to eight output bytes to the write ports.
+        // write routing
         for (i=0; i<8; i=i+1) begin
             if (wr_mask[i]) begin
+                // get an address
                 address = wr_addr[18*i +: 18];
 
-                if (address >=
-                    (wr_buffer ? 18'd8192 : 18'd32768))
-                    wr_bad=1;
+                //check it out of bounds
+                if (address >= (wr_buffer ? 18'd8192 : 18'd32768)) wr_bad=1;
 
+                // locate hte ports
                 location = locate(address[14:0], wr_width);
                 bank_number = {29'd0, location[2:0]};
 
+                // wc[bank] means how many write requests have been already allocated to this bank
                 if (wc[bank_number]==0) begin
+                    // use port 0
                     wren[bank_number][0]=1;
                     wa0[bank_number]=location[14:3];
                     wd0[bank_number]=wr_data[8*i +: 8];
 
                 end else if (wc[bank_number]==1) begin
+                    // use port 1
                     wren[bank_number][1]=1;
                     wa1[bank_number]=location[14:3];
                     wd1[bank_number]=wr_data[8*i +: 8];
 
                     // Small RAM needs one even-row and one odd-row write.
+                    // both even_mem and odd_mem has only 1 write port
+                    // so when a bank writes 2 bytes in one beat,
+                    // it must land in a even row and a odd row exactly
                     if (wr_buffer &&
                         wa0[bank_number][0]==location[3])
                         wr_bad=1;
@@ -294,10 +335,12 @@ module activation_buffer(
 
         for (q=0; q<16; q=q+1) begin
             if (!zero_q[q]) begin
-                if (buffer_q)
+                if (buffer_q) // RAM B 
+                // get data according to the port num
                     rsp_data[8*q +: 8] =
                         port_q[q] ? b1[bank_q[q]] : b0[bank_q[q]];
-                else
+                else // RAM A
+                // get data according to the port num
                     rsp_data[8*q +: 8] =
                         port_q[q] ? a1[bank_q[q]] : a0[bank_q[q]];
             end

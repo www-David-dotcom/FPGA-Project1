@@ -60,6 +60,8 @@ module agu #(
     output reg [POS_LANES - 1 : 0] req_zero,
 
     // masks identify actual output positions/channels
+    // 1 means this place exists (not returning zero)
+    // manages the case that the last tile is not full
     output reg [POS_LANES - 1 : 0] position_mask,
     output reg [OC_LANES - 1 : 0] channel_mask
 );
@@ -129,6 +131,7 @@ module agu #(
         end else begin
             done <= 0;
 
+            // initialize the tile
             if (start && (!busy)) begin
                 busy <= 1;
 
@@ -161,6 +164,10 @@ module agu #(
                 for(p = 0; p < POS_LANES; p=p+1)begin
                     position_mask[p] <= ((row < out_h_value) && (col < out_w_value));
 
+                    // calculate the input starting point
+                    // y0 = oy * stride - padding
+                    // x0 = ox * stride - padding
+                    // they can be nagative
                     y0 = row * stride_value - pad_value;
                     x0 = col * stride_value - pad_value;
                     origin_y_q[p] <= y0;
@@ -174,6 +181,7 @@ module agu #(
                     end else col = col + 1;
                 end
 
+                // preparation of weight lanes
                 // every output channel owns cin * k * k consecutive weight bytes
                 weight_count = {24'd0, cfg_in_channels} * {29'd0, cfg_kernel} * {29'd0, cfg_kernel};
                 channel_base_value = {24'd0, cfg_channel_base};
@@ -181,7 +189,7 @@ module agu #(
 
                 for(m = 0; m < OC_LANES; m=m+1) begin
                     channel_mask[m] <= (channel_base_value + m < cout_value);
-
+                    // weight_start = weight_base  + (channel_base + m) * weight_count
                     weight_start = {{(32 - ADDR_WIDTH){1'b0}}, cfg_weight_base} + (channel_base_value + m) * weight_count;
                     weight_addr_q[m] <= weight_start[ADDR_WIDTH-1:0];
                 end
@@ -229,6 +237,7 @@ module agu #(
     integer a, b;
     integer iy, ix, address_value;
 
+    // translate current status to address
     always @* begin // recompute whenever a reference input/state changes
         req_act_addr = 0;
         req_wgt_addr = 0;
