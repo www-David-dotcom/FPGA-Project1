@@ -26,7 +26,7 @@ module pooling (
 
     // read port to activation buffer
     output reg rd_valid,
-    output wire rd_ready,
+    input wire rd_ready,
     output reg rd_buffer,
     output reg [5:0] rd_width,
     output reg [287:0] rd_addr, // 16 * 18-bite address
@@ -48,7 +48,7 @@ module pooling (
 
     // FSM states
     localparam [3:0] S_IDLE = 4'd0;
-    localparam S_MAX_TOP = 4'd1; // issue read for top row
+    localparam [3:0] S_MAX_TOP = 4'd1; // issue read for top row
     localparam [3:0] S_MAX_TOP_W = 4'd2; // wait for top row response
     localparam [3:0] S_MAX_BOT = 4'd3; // issue read for bottom row
     localparam [3:0] S_MAX_BOT_W = 4'd4; // wait bottom row response
@@ -187,7 +187,7 @@ module pooling (
             end 
             // maxpool: read the matching 16 bytes from the bottom row
             S_MAX_BOT: begin
-                rd_valid 1'b1;
+                rd_valid = 1'b1;
                 rd_buffer = src_q;
                 rd_width = in_w_q[5:0];
                 rd_zero = 16'h0000;
@@ -318,7 +318,7 @@ module pooling (
                                 oy_counter <= oy_counter + 8'd1;
                                 state <= S_MAX_TOP;
                             end else begin
-                                oy_counter <= 8'd0
+                                oy_counter <= 8'd0;
 
                                 // next channel?
                                 if((ch_counter + 8'd1) < in_ch_q) begin

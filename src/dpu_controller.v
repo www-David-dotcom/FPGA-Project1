@@ -12,9 +12,9 @@ module dpu_controller #(
   input wire rst,
   input wire start, // when start is issued, the input image must already be loaded in to activation buffer B
   output reg busy,
-  output reg dpu_controller
+  output reg done,
 
-  // current layer index: 
+  // current layer index:
   // 0: conv1
   // 1: maxpool
   // 2: conv2
@@ -146,7 +146,7 @@ module dpu_controller #(
         endcase
     end
 
-    assign cfg_file_y = tile_y_value;
+    assign cfg_tile_y = tile_y_value;
     assign cfg_tile_x = tile_x_value;
 
 
@@ -343,14 +343,17 @@ module dpu_controller #(
 
             case (state)
                 S_IDLE: begin
-                    busy <= 1'b1;
-                    layer_index <= LAYER_CONV1;
-                    oc_base     <= 8'd0;
-                    pos_base    <= 16'd0;
-                    agu_seen    <= 1'b0;
-                    rw_seen     <= 1'b0;
-                    state       <= S_LAYER_START;
-                end 
+                    busy <= 1'b0;
+                    if (start) begin
+                        busy <= 1'b1;
+                        layer_index <= LAYER_CONV1;
+                        oc_base     <= 8'd0;
+                        pos_base    <= 16'd0;
+                        agu_seen    <= 1'b0;
+                        rw_seen     <= 1'b0;
+                        state       <= S_LAYER_START;
+                    end
+                end
                 S_LAYER_START: begin
                     // if layers are done, finish
                     // if it's pooling layer, start pooling
@@ -359,7 +362,7 @@ module dpu_controller #(
                         busy <= 1'b0;
                         done <= 1'b1;
                         state <= S_IDLE;
-                    end else if(is_pool_Layer) begin
+                    end else if(is_pool_layer) begin
                         pool_start <= 1'b1;
                         state <= S_WAIT_POOL;
                     end else begin
