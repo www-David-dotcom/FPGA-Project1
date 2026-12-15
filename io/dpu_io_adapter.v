@@ -37,7 +37,7 @@ module dpu_io_adapter(
     output wire [287:0] ext_rd_addr,
     output wire [15:0] ext_rd_zero,
     input wire ext_rd_rsp_valid,
-    input wire [127:0] ext_rd_rsp_data,
+    input wire [127:0] ext_rd_rsp_data
 );
     // write path: one byte -> lane 0 of the 8-lane write port
     assign ext_wr_valid = host_wr_valid;

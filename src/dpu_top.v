@@ -200,13 +200,13 @@ module dpu_top #(
     // external read handshake and response pipeline
     wire ext_rd_fire = (ext_rd_valid && ext_rd_ready);
     reg ext_rd_pending;
-    assign ext_rd_ready = (sel_ext_rd && act_rd_ready);
+    assign ext_rd_ready = (sel_host_rd && act_rd_ready);
     assign ext_rd_rsp_valid = (ext_rd_pending && act_rsp_valid);
     assign ext_rd_rsp_data = act_rsp_data;
 
     // AGU <-> bugger handshake
     // one buffer valid is decided by the another buffer ready
-    assign wgt_reg_valid = (agu_req_valid && act_rd_ready && sel_agu_rd);
+    assign wgt_req_valid = (agu_req_valid && act_rd_ready && sel_agu_rd);
     // agu request is ready only if both buffers are ready
     assign agu_req_ready = (sel_agu_rd && act_rd_ready && wgt_req_ready); 
 
