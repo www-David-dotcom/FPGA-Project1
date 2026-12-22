@@ -53,8 +53,7 @@ module activation_bank #(
             always @(posedge clk) begin
                 if(wr0_en) mem[wr0_addr] <= wr0_data; // write 
                 else if(rd0_en) rd0_data <= mem[rd0_addr];// read
-            end
-            always @(posedge clk) begin
+
                 if (wr1_en) mem[wr1_addr] <= wr1_data; // write
                 else if(rd1_en) rd1_data <= mem[rd1_addr]; //read
             end
