@@ -131,9 +131,15 @@ module dpu_top #(
     wire[7:0] pool_wr_mask;
 
     //pe array wires
+    // activation_buffer now has a 2-cycle read latency (input pipeline stage).
+    // Weight data and request first/last flags are delayed to match it.
     wire pe_in_valid;
     reg pe_in_first_q;
     reg pe_in_last_q;
+    reg pe_in_first_q2;
+    reg pe_in_last_q2;
+    reg wgt_rsp_valid_q;
+    reg [63:0] wgt_rsp_data_q;
     wire pe_out_valid;
     wire[4095:0] pe_out_sums;
 
@@ -199,9 +205,10 @@ module dpu_top #(
 
     // external read handshake and response pipeline
     wire ext_rd_fire = (ext_rd_valid && ext_rd_ready);
-    reg ext_rd_pending;
+    reg ext_rd_pending_q;
+    reg ext_rd_pending_q2;
     assign ext_rd_ready = (sel_host_rd && act_rd_ready);
-    assign ext_rd_rsp_valid = (ext_rd_pending && act_rsp_valid);
+    assign ext_rd_rsp_valid = (ext_rd_pending_q2 && act_rsp_valid);
     assign ext_rd_rsp_data = act_rsp_data;
 
     // AGU <-> bugger handshake
@@ -271,23 +278,39 @@ module dpu_top #(
     assign rw_wr_ready   = ctrl_busy && !pool_busy && act_wr_ready;
     assign pool_rd_ready = sel_pool_rd && act_rd_ready;
 
-    // pipeline alignment for PE fist/last flags
-    // the buffer return data one cyecl after the request handshake
+    // pipeline alignment for PE first/last flags
+    // activation buffer response arrives 2 cycles after the request handshake;
+    // weight buffer response and first/last are delayed to match.
+    wire agu_req_fire = agu_req_valid && agu_req_ready;
     always @(posedge clk) begin
         if(rst) begin
             pe_in_first_q <= 1'b0;
             pe_in_last_q <= 1'b0;
+            pe_in_first_q2 <= 1'b0;
+            pe_in_last_q2 <= 1'b0;
+            wgt_rsp_valid_q <= 1'b0;
+            wgt_rsp_data_q <= 64'd0;
         end else begin
-            pe_in_first_q <= agu_req_first;
-            pe_in_last_q <= agu_req_last;
+            pe_in_first_q <= agu_req_fire ? agu_req_first : 1'b0;
+            pe_in_last_q  <= agu_req_fire ? agu_req_last  : 1'b0;
+            pe_in_first_q2 <= pe_in_first_q;
+            pe_in_last_q2  <= pe_in_last_q;
+            wgt_rsp_valid_q <= wgt_rsp_valid;
+            if (wgt_rsp_valid)
+                wgt_rsp_data_q <= wgt_rsp_data;
         end
     end
-    assign pe_in_valid = (act_rsp_valid && wgt_rsp_valid);
+    assign pe_in_valid = (act_rsp_valid && wgt_rsp_valid_q);
 
-    // external read pending register
+    // external read pending pipeline (activation buffer read latency is 2)
     always @(posedge clk) begin
-        if(rst) ext_rd_pending <= 1'b0;
-        else ext_rd_pending <= ext_rd_fire;
+        if(rst) begin
+            ext_rd_pending_q <= 1'b0;
+            ext_rd_pending_q2 <= 1'b0;
+        end else begin
+            ext_rd_pending_q <= ext_rd_fire;
+            ext_rd_pending_q2 <= ext_rd_pending_q;
+        end
     end
 
     // instantiate all the components
@@ -443,12 +466,12 @@ module dpu_top #(
         .clk(clk),
         .rst(rst),
         .in_valid(pe_in_valid),
-        .in_first(pe_in_first_q),
-        .in_last(pe_in_last_q),
+        .in_first(pe_in_first_q2),
+        .in_last(pe_in_last_q2),
         .in_channel_mask(agu_channel_mask),
         .in_position_mask(agu_position_mask),
         .in_activations(act_rsp_data),
-        .in_weights(wgt_rsp_data),
+        .in_weights(wgt_rsp_data_q),
         .out_valid(pe_out_valid),
         .out_sums(pe_out_sums)
     );
