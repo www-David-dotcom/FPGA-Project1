@@ -128,13 +128,15 @@ module pooling (
         end
     end 
 
-    // 32-bit temporary values, so multiplications do not get truncated to 8 bits.
-    reg [31:0] in_plane_calc;
-    reg [31:0] out_plane_calc;
-    reg [31:0] base_top_calc;
-    reg [31:0] base_bottom_calc;
-    reg [31:0] base_out_calc;
-    reg [31:0] avg_base_calc;
+    // Registered base addresses. They are updated incrementally when the
+    // counters advance, so the address outputs no longer contain multiplications.
+    reg [17:0] base_top_q;
+    reg [17:0] base_out_q;
+    reg [17:0] base_avg_q;
+    reg [7:0] x_step_q;
+    reg [7:0] row_delta_q;
+    reg [15:0] in_plane_q;
+    reg need_derive_q;
     integer lane;
 
     always @* begin
@@ -151,28 +153,6 @@ module pooling (
         wr_data = 64'd0;
         wr_mask = 8'd0;
 
-        in_plane_calc = {24'd0, in_h_q} * {24'd0, in_w_q};
-        out_plane_calc = {24'd0, out_h_q} * {24'd0, out_w_q};
-
-        // addr of the first input pixel of the current maxpool top row
-        // stride = 2, kernel = 2, and we process 8 outputs * positions
-        // so the input * span is 8 * 2 = 16 pixels
-        base_top_calc = 
-                {24'd0, ch_counter} * in_plane_calc + // plane base
-                {24'd0, oy_counter} * {30'd0, stride_q} * {24'd0, in_w_q} + // row base
-                {24'd0, x_group} * 32'd8 * {30'd0, stride_q}; // col vcalue
-        // the bottom row is exactly one input row width below the top row
-        base_bottom_calc = base_top_calc + {24'd0, in_w_q};
-
-        // first output byte addr of this maxpool group
-        base_out_calc = 
-            {24'd0, ch_counter} * out_plane_calc +// plane base
-            {24'd0, oy_counter} * {24'd0, out_w_q} + // row base
-            {24'd0, x_group} * 32'd8; // col value
-
-        // avgpool: one channel occupies 4 * 4 = 16 bytes
-        avg_base_calc = {24'd0, ch_counter} * in_plane_calc;
-
         // address generation logic
         case (state)
             // maxpool: read 16 consecutive bytes from the top row
@@ -182,7 +162,7 @@ module pooling (
                 rd_width = in_w_q[5:0];
                 rd_zero = 16'h0000; // all 16 lanes are real data
                 for(lane = 0; lane < 16; lane = lane + 1) begin
-                    rd_addr[18 * lane +: 18] = base_top_calc + lane;
+                    rd_addr[18 * lane +: 18] = base_top_q + lane;
                 end
             end 
             // maxpool: read the matching 16 bytes from the bottom row
@@ -192,7 +172,7 @@ module pooling (
                 rd_width = in_w_q[5:0];
                 rd_zero = 16'h0000;
                 for (lane = 0; lane < 16; lane = lane + 1) begin
-                    rd_addr[18 * lane +: 18] = base_bottom_calc + lane;
+                    rd_addr[18 * lane +: 18] = base_top_q + in_w_q + lane;
                 end
             end
             //maxpool: write the 8 computed bytes
@@ -203,7 +183,7 @@ module pooling (
                 wr_data = max_data_q;
                 wr_mask = 8'hff; // all 8 lanes are valid
                 for(lane = 0; lane < 8; lane = lane + 1) begin
-                    wr_addr[18 * lane +: 18] = base_out_calc + lane;
+                    wr_addr[18 * lane +: 18] = base_out_q + lane;
                 end
             end
             
@@ -214,7 +194,7 @@ module pooling (
                 rd_width = in_w_q[5:0];
                 rd_zero = 16'h0000;
                 for (lane = 0; lane < 16; lane = lane + 1) begin
-                    rd_addr[18 * lane +: 18] = avg_base_calc + lane;
+                    rd_addr[18 * lane +: 18] = base_avg_q + lane;
                 end
             end
             // avg pool: write 1 result byte
@@ -255,8 +235,24 @@ module pooling (
             top_data     <= 128'd0;
             max_data_q   <= 64'd0;
             avg_result_q <= 8'd0;
+            base_top_q   <= 18'd0;
+            base_out_q   <= 18'd0;
+            base_avg_q   <= 18'd0;
+            x_step_q     <= 8'd0;
+            row_delta_q  <= 8'd0;
+            in_plane_q   <= 16'd0;
+            need_derive_q <= 1'b0;
         end else begin
             done <= 1'b0;
+
+            // compute the few config-derived constants one cycle after start
+            if (need_derive_q) begin
+                in_plane_q  <= {8'd0, in_h_q} * {8'd0, in_w_q};
+                x_step_q    <= {3'd0, stride_q, 3'b000};
+                row_delta_q <= stride_q *
+                    (in_w_q - (((out_w_q >> 3) - 8'd1) << 3));
+                need_derive_q <= 1'b0;
+            end
 
             case (state)
                 S_IDLE: begin
@@ -275,6 +271,10 @@ module pooling (
                         ch_counter <= 8'd0;
                         oy_counter <= 8'd0;
                         x_group    <= 8'd0;
+                        base_top_q <= 18'd0;
+                        base_out_q <= 18'd0;
+                        base_avg_q <= 18'd0;
+                        need_derive_q <= 1'b1;
                         if (cfg_is_avg)
                             state <= S_AVG_RD;
                         else
@@ -306,6 +306,11 @@ module pooling (
                 // write the 8 maxpool results
                 S_MAX_WR: begin
                     if(wr_ready) begin
+                        base_out_q <= base_out_q + 18'd8;
+                        if((x_group + 8'd1) < (out_w_q >> 3))
+                            base_top_q <= base_top_q + {10'd0, x_step_q};
+                        else
+                            base_top_q <= base_top_q + {10'd0, row_delta_q};
                         // next group in the same output row?
                         if((x_group + 8'd1) < (out_w_q >> 3)) begin
                             x_group <= x_group + 8'd1;
@@ -349,6 +354,7 @@ module pooling (
                     if(wr_ready) begin
                         if((ch_counter + 8'd1) < in_ch_q) begin
                             ch_counter <= ch_counter + 8'd1;
+                            base_avg_q <= base_avg_q + {2'd0, in_plane_q};
                             state <= S_AVG_RD;
                         end else begin
                             busy <= 1'b0;
