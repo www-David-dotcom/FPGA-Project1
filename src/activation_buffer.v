@@ -49,13 +49,21 @@ module activation_bank #(
             (* ram_style = "block" *)
             reg [7:0] mem [0: (1 << ROW_WIDTH) - 1];
 
-            // handle reads and writes
+            // One address bus and one clocked process per port lets Vivado
+            // infer a true dual-port Block RAM (two write ports allowed).
+            wire [ROW_WIDTH-1:0] addr0 = wr0_en ? wr0_addr : rd0_addr;
+            wire [ROW_WIDTH-1:0] addr1 = wr1_en ? wr1_addr : rd1_addr;
             always @(posedge clk) begin
-                if(wr0_en) mem[wr0_addr] <= wr0_data; // write 
-                else if(rd0_en) rd0_data <= mem[rd0_addr];// read
-
-                if (wr1_en) mem[wr1_addr] <= wr1_data; // write
-                else if(rd1_en) rd1_data <= mem[rd1_addr]; //read
+                if (wr0_en)
+                    mem[addr0] <= wr0_data;
+                else
+                    rd0_data <= mem[addr0];
+            end
+            always @(posedge clk) begin
+                if (wr1_en)
+                    mem[addr1] <= wr1_data;
+                else
+                    rd1_data <= mem[addr1];
             end
         end else begin: gen_lutram
             // the small buffer uses distributed ram in LUTs
