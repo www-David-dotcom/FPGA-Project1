@@ -1,0 +1,89 @@
+[im1]
+conv1.output                 32768 / 32768   OK
+conv2.input                   8192 / 8192    OK
+conv2.output                 16384 / 16384   OK
+conv3.input                  16384 / 16384   OK
+conv3.output                  4096 / 4096    OK
+conv4.input                   4096 / 4096    OK
+conv4.output                  2048 / 2048    OK
+fc.input                       128 / 128     OK
+fc.output                       10 / 10      OK
+
+[im2]
+conv1.output                 32768 / 32768   OK
+conv2.input                   8192 / 8192    OK
+conv2.output                 16384 / 16384   OK
+conv3.input                  16384 / 16384   OK
+conv3.output                  4096 / 4096    OK
+conv4.input                   4096 / 4096    OK
+conv4.output                  2048 / 2048    OK
+fc.input                       128 / 128     OK
+fc.output                       10 / 10      OK
+
+[im3]
+conv1.output                 32768 / 32768   OK
+conv2.input                   8192 / 8192    OK
+conv2.output                 16384 / 16384   OK
+conv3.input                  16384 / 16384   OK
+conv3.output                  4096 / 4096    OK
+conv4.input                   4096 / 4096    OK
+conv4.output                  2048 / 2048    OK
+fc.input                       128 / 128     OK
+fc.output                       10 / 10      OK
+
+[im4]
+conv1.output                 32768 / 32768   OK
+conv2.input                   8192 / 8192    OK
+conv2.output                 16384 / 16384   OK
+conv3.input                  16384 / 16384   OK
+conv3.output                  4096 / 4096    OK
+conv4.input                   4096 / 4096    OK
+conv4.output                  2048 / 2048    OK
+fc.input                       128 / 128     OK
+fc.output                       10 / 10      OK
+
+[im5]
+conv1.output                 32768 / 32768   OK
+conv2.input                   8192 / 8192    OK
+conv2.output                 16384 / 16384   OK
+conv3.input                  16384 / 16384   OK
+conv3.output                  4096 / 4096    OK
+conv4.input                   4096 / 4096    OK
+conv4.output                  2048 / 2048    OK
+fc.input                       128 / 128     OK
+fc.output                       10 / 10      OK
+
+[im6]
+conv1.output                 32768 / 32768   OK
+conv2.input                   8192 / 8192    OK
+conv2.output                 16384 / 16384   OK
+conv3.input                  16384 / 16384   OK
+conv3.output                  4096 / 4096    OK
+conv4.input                   4096 / 4096    OK
+conv4.output                  2048 / 2048    OK
+fc.input                       128 / 128     OK
+fc.output                       10 / 10      OK
+
+[im7]
+conv1.output                 32768 / 32768   OK
+conv2.input                   8192 / 8192    OK
+conv2.output                 16384 / 16384   OK
+conv3.input                  16384 / 16384   OK
+conv3.output                  4096 / 4096    OK
+conv4.input                   4096 / 4096    OK
+conv4.output                  2048 / 2048    OK
+fc.input                       128 / 128     OK
+fc.output                       10 / 10      OK
+
+[im8]
+conv1.output                 32768 / 32768   OK
+conv2.input                   8192 / 8192    OK
+conv2.output                 16384 / 16384   OK
+conv3.input                  16384 / 16384   OK
+conv3.output                  4096 / 4096    OK
+conv4.input                   4096 / 4096    OK
+conv4.output                  2048 / 2048    OK
+fc.input                       128 / 128     OK
+fc.output                       10 / 10      OK
+
+ALL PASS!

@@ -1,6 +1,10 @@
 AGENTS.md
 ._*
 Final Project Description and Data Description
+mem
+
+# iverilog artefacts
+*.vvp 
 build/
 .Xil/
 *.jou
