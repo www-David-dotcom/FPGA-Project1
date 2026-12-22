@@ -1,6 +1,6 @@
 set root [file dirname [file dirname [file normalize [info script]]]]
 set build [file join $root build dpu_top]
-set synth_only [expr {[lsearch -exact $argv "--synth-only"] >= 0}]
+set synth_only [expr {[info exists argv] && [lsearch -exact $argv "--synth-only"] >= 0}]
 create_project dpu_top $build -part xc7z035ffg676-2 -force
 set_param general.maxThreads 4
 
