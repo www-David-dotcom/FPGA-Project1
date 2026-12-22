@@ -5,3 +5,7 @@ mem
 
 # iverilog artefacts
 *.vvp 
+build/
+.Xil/
+*.jou
+*.log

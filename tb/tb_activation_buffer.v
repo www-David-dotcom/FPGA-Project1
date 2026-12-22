@@ -147,6 +147,8 @@ module tb_activation_buffer;
         rd_valid = 1'b0;
         rd_zero = 16'hffff;
 
+        // activation_buffer read latency is 2 cycles
+        @(negedge clk);
         checks = checks + 1;
         if (rsp_valid !== 1'b1) begin
             $display("FAIL: rsp_valid missing buf_sel=%0d width=%0d base=%0d",
@@ -249,6 +251,7 @@ module tb_activation_buffer;
         rd_valid = 1'b0;
         wr_valid = 1'b0;
         wr_mask = 8'd0;
+        @(negedge clk);
         checks = checks + 1;
         if (rsp_valid !== 1'b1) begin
             $display("FAIL: T3 rsp_valid missing");
@@ -371,14 +374,16 @@ module tb_activation_buffer;
         rd_addr[18*2 +: 18] = 18'd16;
         #1;
         checks = checks + 1;
-        if (rd_ready !== 1'b0) begin
-            $display("FAIL: T8 bank-conflict read should not be ready");
+        if (rd_ready !== 1'b1) begin
+            $display("FAIL: T8 bad read should be accepted into the pipeline");
             errors = errors + 1;
         end
         @(posedge clk);
         @(negedge clk);
         rd_valid = 1'b0;
         rd_zero = 16'hffff;
+        @(posedge clk);
+        @(negedge clk);
         checks = checks + 2;
         if (access_error !== 1'b1) begin
             $display("FAIL: T8 access_error not set on bank conflict");
@@ -403,14 +408,16 @@ module tb_activation_buffer;
         wr_data = 64'd0;
         #1;
         checks = checks + 1;
-        if (wr_ready !== 1'b0) begin
-            $display("FAIL: T9 out-of-bounds write should not be ready");
+        if (wr_ready !== 1'b1) begin
+            $display("FAIL: T9 bad write should be accepted into the pipeline");
             errors = errors + 1;
         end
         @(posedge clk);
         @(negedge clk);
         wr_valid = 1'b0;
         wr_mask = 8'd0;
+        @(posedge clk);
+        @(negedge clk);
         checks = checks + 1;
         if (access_error !== 1'b1) begin
             $display("FAIL: T9 access_error not set on out-of-bounds write");
@@ -429,13 +436,15 @@ module tb_activation_buffer;
         rd_addr = 288'd0;
         #1;
         checks = checks + 1;
-        if (rd_ready !== 1'b0) begin
-            $display("FAIL: T10 invalid width should not be ready");
+        if (rd_ready !== 1'b1) begin
+            $display("FAIL: T10 bad read should be accepted into the pipeline");
             errors = errors + 1;
         end
         @(posedge clk);
         @(negedge clk);
         rd_valid = 1'b0;
+        @(posedge clk);
+        @(negedge clk);
         checks = checks + 1;
         if (access_error !== 1'b1) begin
             $display("FAIL: T10 access_error not set on invalid width");

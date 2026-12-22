@@ -109,131 +109,224 @@ module weight_buffer #(
 
     output reg address_error
 );
-    reg [13:0] conv_row [0:7];
-    reg [7:0] fc_row [0:7];
-    reg [7:0] fc_select;
+    // ---------------------------------------------------------------
+    // Pipelined weight address decode.
+    // The old flat logical address -> {bank row, layer} decode did
+    // several 18-bit integer divisions per lane in one cycle.  It is
+    // now split into short stages:
+    //   A   : capture request (handshake)
+    //   S1  : layer select, offset, row_base, dot-length code
+    //   S2  : oc = offset / dot_length (reciprocal multiply)
+    //   S3  : row = row_base + (oc/8)*dot + term, lane check
+    //   ROM : read weight ROM and return response
+    // Total read latency is 5 cycles (from handshake to rsp_valid),
+    // throughput is still one request per cycle.
+    // ---------------------------------------------------------------
+    // Stage A: input capture
+    reg a_valid;
+    reg [143:0] a_addr;
+    reg [7:0] a_mask;
 
-    reg bad_address;
-    reg [7:0] mask_q;
+    assign req_ready = !rst;
+    wire fire = req_valid && req_ready;
 
-    wire fire = (req_valid && req_ready);
-
-    integer lane;
-    integer addr, offset, dot_length;
-    integer row_base, oc, term, row;
-
-    always @* begin
-        bad_address = 0;
-        fc_select = 0;
-        addr = 0;
-        offset = 0;
-        dot_length = 1;
-        row_base = 0;
-        oc = 0;
-        term = 0;
-        row = 0;
-
-        for (lane = 0; lane < 8; lane = lane + 1) begin
-            conv_row[lane] = 0;
-            fc_row[lane] = 0;
-
-            if(req_mask[lane]) begin
-                // from the total 144 byte address (18 * 8)
-                // get the `lane`-th address
-                // and align to 32 bit integer
-                addr = {14'd0, req_addr[18*lane +: 18]};
-
-                offset = addr;
-
-                // conv 1
-                dot_length = 25;
-                row_base = 0;
-
-                // get the bank number
-                if(addr >= 131104) bad_address = 1;
-                // row_base = "how many rows" the previous layers have been occupied in the bank
-                else begin
-                    // identify the layer from its logical address range
-                    if(addr >= 129824) begin
-                        //fc 
-                        offset = addr - 129824;
-                        dot_length = 128;
-                        fc_select[lane] = 1;
-                    end else if (addr >= 56096) begin
-                        // conv4
-                        offset = addr - 56096;
-                        // 64 * 3 * 3
-                        dot_length = 576;
-                        // 2404 + (64 / 8) * 576 = 7012
-                        row_base = 7012;
-                    end else if (addr >= 19232) begin
-                        // conv3
-                        offset = addr - 19232;
-                        // 64 * 3 * 3
-                        dot_length = 576;
-                        // 100 + (64 / 8) * 288 = 2404
-                        row_base = 2404;
-                    end else if(addr >= 800) begin
-                        // conv2
-                        offset = addr - 800;
-                        // 32 * 3 * 3
-                        dot_length = 288;
-                        // (32 / 8) * 25 = 100
-                        row_base = 100;
-                    end
-
-                    // each output channel owns dot_length weight bytes
-                    // oc: output channel number
-                    // term: position within that channel's weights
-                    if(fc_select[lane]) begin
-                        oc = offset / 128;
-                        term = offset % 128;
-                    end else if(dot_length == 25) begin
-                        // conv1
-                        oc = offset / 25;
-                        term = offset % 25;
-                    end else if (dot_length == 288) begin
-                        // conv2
-                        oc = offset / 288;
-                        term = offset % 288;
-                    end else begin
-                        // conv3 and 4
-                        oc = offset / 576;
-                        term = offset % 576;
-                    end 
-
-                    // lane m reads bank m. 
-                    // requires channel tiles beginning at multiples of 8
-                    if ((oc % 8) != lane) bad_address = 1;
-                    
-                    // channels 0, 8, 16... share bank 0
-                    // oc/ 8 selects the channel group inside that bank
-                    row = row_base + (oc / 8) * dot_length + term;
-                    
-                    conv_row[lane] = row[13:0];
-                    fc_row[lane] = row[7:0];
-                end
+    always @(posedge clk) begin
+        if (rst) begin
+            a_valid <= 1'b0;
+            a_addr <= 144'd0;
+            a_mask <= 8'd0;
+        end else begin
+            a_valid <= fire;
+            if (fire) begin
+                a_addr <= req_addr;
+                a_mask <= req_mask;
             end
         end
     end
 
-    assign req_ready = (!rst && !bad_address);
+    // Stage S1 combinational: decode layer and offset per lane
+    wire [17:0] l0_off [0:7];
+    wire [13:0] l0_rb [0:7];
+    wire [1:0]  l0_dot [0:7];
+    wire [7:0]  l0_fc;
+    wire [7:0]  l0_badrange;
+    genvar li;
+    generate
+        for (li = 0; li < 8; li = li + 1) begin: gen_s1
+            wire [17:0] ad = a_addr[18*li +: 18];
+            wire ge_fc = (ad >= 18'd129824);
+            wire ge_c4 = (ad >= 18'd56096);
+            wire ge_c3 = (ad >= 18'd19232);
+            wire ge_c2 = (ad >= 18'd800);
+            wire [17:0] base = ge_fc ? 18'd129824 :
+                               ge_c4 ? 18'd56096 :
+                               ge_c3 ? 18'd19232 :
+                               ge_c2 ? 18'd800 : 18'd0;
+            assign l0_off[li] = ad - base;
+            assign l0_rb[li] = ge_fc ? 14'd0 :
+                               ge_c4 ? 14'd7012 :
+                               ge_c3 ? 14'd2404 :
+                               ge_c2 ? 14'd100 : 14'd0;
+            assign l0_dot[li] = ge_fc ? 2'd3 :
+                                (ge_c4 || ge_c3) ? 2'd2 :
+                                ge_c2 ? 2'd1 : 2'd0;
+            assign l0_fc[li] = ge_fc;
+            assign l0_badrange[li] = (ad >= 18'd131104);
+        end
+    endgenerate
 
+    // Stage S1 registers
+    reg s1_valid;
+    reg [7:0] s1_mask;
+    reg [17:0] s1_off [0:7];
+    reg [13:0] s1_rb [0:7];
+    reg [1:0]  s1_dot [0:7];
+    reg [7:0]  s1_fc;
+    reg [7:0]  s1_badrange;
+
+    // Stage S2 combinational: quotient oc = offset / dot_length
+    // Divisors:
+    //   dot code 0 (conv1): D=25  -> floor(x/25)  = (x*328)>>13 for x<800
+    //   dot code 1 (conv2): D=288 = 9*32 -> (x>>5) / 9 with 911>>13
+    //   dot code 2 (conv3/4): D=576 = 9*64 -> (x>>6) / 9 with 911>>13
+    //   dot code 3 (fc): D=128 -> floor(x/128) = (x*64)>>13 for x<1280
+    wire [6:0] l1_oc [0:7];
+    generate
+        for (li = 0; li < 8; li = li + 1) begin: gen_s2
+            wire [17:0] off = s1_off[li];
+            wire [1:0] dot = s1_dot[li];
+            wire [17:0] dividend = (dot == 2'd0) ? off :
+                                   (dot == 2'd1) ? (off >> 5) :
+                                   (dot == 2'd2) ? (off >> 6) : off;
+            wire [17:0] magic = (dot == 2'd0) ? 18'd328 :
+                                (dot == 2'd1 || dot == 2'd2) ? 18'd911 : 18'd64;
+            wire [35:0] prod = dividend * magic;
+            assign l1_oc[li] = prod[19:13];
+        end
+    endgenerate
+
+    // Stage S2 registers
+    reg s2_valid;
+    reg [7:0] s2_mask;
+    reg [17:0] s2_off [0:7];
+    reg [13:0] s2_rb [0:7];
+    reg [1:0]  s2_dot [0:7];
+    reg [6:0]  s2_oc [0:7];
+    reg [7:0]  s2_fc;
+    reg [7:0]  s2_badrange;
+
+    // Stage S3 combinational: row address and lane check
+    // oc = 8*g + m (m = lane index); term = offset - oc*D
+    // row = row_base + g*D + term = row_base + offset - (oc - g)*D
+    wire [13:0] l2_row [0:7];
+    wire [7:0]  l2_bad;
+    generate
+        for (li = 0; li < 8; li = li + 1) begin: gen_s3
+            localparam [2:0] LANE_ID = li;
+            wire [6:0] oc = s2_oc[li];
+            wire [6:0] oc_grp = oc >> 3;
+            wire [6:0] q = oc - oc_grp;
+            wire [9:0] dot_len = (s2_dot[li] == 2'd0) ? 10'd25 :
+                                 (s2_dot[li] == 2'd1) ? 10'd288 :
+                                 (s2_dot[li] == 2'd2) ? 10'd576 : 10'd128;
+            wire [17:0] qext = {11'd0, q};
+            wire [17:0] dext = {8'd0, dot_len};
+            wire [35:0] qprod = qext * dext;
+            wire [17:0] base_off = {4'd0, s2_rb[li]} + s2_off[li];
+            wire [17:0] row_full = base_off - qprod[17:0];
+            assign l2_row[li] = row_full[13:0];
+            assign l2_bad[li] = s2_badrange[li] || (oc[2:0] != LANE_ID);
+        end
+    endgenerate
+
+    // Stage S3 registers
+    reg s3_valid;
+    reg [7:0] s3_mask;
+    reg [13:0] s3_row [0:7];
+    reg [7:0] s3_fc;
+    reg [7:0] s3_bad;
+
+    integer i;
     always @(posedge clk) begin
         if (rst) begin
-            rsp_valid <= 0;
-            mask_q <= 0;
-            address_error <= 0;
+            s1_valid <= 1'b0;
+            s1_mask <= 8'd0;
+            s1_fc <= 8'd0;
+            s1_badrange <= 8'd0;
+            s2_valid <= 1'b0;
+            s2_mask <= 8'd0;
+            s2_fc <= 8'd0;
+            s2_badrange <= 8'd0;
+            s3_valid <= 1'b0;
+            s3_mask <= 8'd0;
+            s3_fc <= 8'd0;
+            s3_bad <= 8'd0;
+            for (i = 0; i < 8; i = i + 1) begin
+                s1_off[i] <= 18'd0;
+                s1_rb[i] <= 14'd0;
+                s1_dot[i] <= 2'd0;
+                s2_off[i] <= 18'd0;
+                s2_rb[i] <= 14'd0;
+                s2_dot[i] <= 2'd0;
+                s2_oc[i] <= 7'd0;
+                s3_row[i] <= 14'd0;
+            end
         end else begin
-            rsp_valid <= fire;
+            s1_valid <= a_valid;
+            if (a_valid) begin
+                s1_mask <= a_mask;
+                s1_fc <= l0_fc;
+                s1_badrange <= l0_badrange;
+                for (i = 0; i < 8; i = i + 1) begin
+                    s1_off[i] <= l0_off[i];
+                    s1_rb[i] <= l0_rb[i];
+                    s1_dot[i] <= l0_dot[i];
+                end
+            end
 
-            if(fire) mask_q <= req_mask;
-            if(req_valid && bad_address) address_error <= 1;
+            s2_valid <= s1_valid;
+            if (s1_valid) begin
+                s2_mask <= s1_mask;
+                s2_fc <= s1_fc;
+                s2_badrange <= s1_badrange;
+                for (i = 0; i < 8; i = i + 1) begin
+                    s2_off[i] <= s1_off[i];
+                    s2_rb[i] <= s1_rb[i];
+                    s2_dot[i] <= s1_dot[i];
+                    s2_oc[i] <= l1_oc[i];
+                end
+            end
+
+            s3_valid <= s2_valid;
+            if (s2_valid) begin
+                s3_mask <= s2_mask;
+                s3_fc <= s2_fc;
+                s3_bad <= l2_bad;
+                for (i = 0; i < 8; i = i + 1)
+                    s3_row[i] <= l2_row[i];
+            end
+        end
+    end
+
+    wire s3_any_bad = |(s3_mask & s3_bad);
+    wire s3_good = s3_valid && !s3_any_bad;
+
+    reg [7:0] mask_q;
+    always @(posedge clk) begin
+        if (rst) begin
+            rsp_valid <= 1'b0;
+            mask_q <= 8'd0;
+            address_error <= 1'b0;
+        end else begin
+            rsp_valid <= s3_good;
+            if (s3_valid && s3_any_bad)
+                address_error <= 1'b1;
+            if (s3_good)
+                mask_q <= s3_mask;
         end
     end
 
     genvar b;
-    // duplicate 8 weight_rom_bank instantiations
     generate
         for (b = 0; b < 8; b = b + 1)begin: gen_bank
             wire [7:0] value;
@@ -243,17 +336,14 @@ module weight_buffer #(
                 .MEM_DIR(MEM_DIR)
             )bank(
                 .clk(clk),
-                .en(fire && req_mask[b]),
-                .use_fc(fc_select[b]),
-                .conv_addr(conv_row[b]),
-                .fc_addr(fc_row[b]),
+                .en(s3_good && s3_mask[b]),
+                .use_fc(s3_fc[b]),
+                .conv_addr(s3_row[b]),
+                .fc_addr(s3_row[b][7:0]),
                 .data(value)
             );
 
             // disabled lanes produce 0
-            // we use mask_q instead of req_mask there
-            // because at time T we handshake but we get the data at T+1
-            // so we need to use the mask at time T
             assign rsp_data[8*b +: 8] = (mask_q[b]?value:8'd0);
         end
     endgenerate
