@@ -115,6 +115,8 @@ module tb_weight_buffer;
         req_valid = 1'b0;
         req_mask = 8'd0;
 
+        // weight_buffer read latency is 5 cycles
+        repeat (4) @(negedge clk);
         checks = checks + 1;
         if (rsp_valid !== 1'b1) begin
             $display("FAIL: rsp_valid missing");
@@ -233,14 +235,15 @@ module tb_weight_buffer;
         req_mask = 8'h01;
         #1;
         checks = checks + 1;
-        if (req_ready !== 1'b0) begin
-            $display("FAIL: out-of-range address was accepted");
+        if (req_ready !== 1'b1) begin
+            $display("FAIL: out-of-range address should enter the decode pipeline");
             errors = errors + 1;
         end
         @(posedge clk);
         @(negedge clk);
         req_valid = 1'b0;
         req_mask = 8'd0;
+        repeat (4) @(negedge clk);
         checks = checks + 1;
         if (address_error !== 1'b1) begin
             $display("FAIL: out-of-range did not set address_error");
@@ -257,14 +260,15 @@ module tb_weight_buffer;
         req_mask = 8'h02;
         #1;
         checks = checks + 1;
-        if (req_ready !== 1'b0) begin
-            $display("FAIL: wrong-lane address was accepted");
+        if (req_ready !== 1'b1) begin
+            $display("FAIL: wrong-lane address should enter the decode pipeline");
             errors = errors + 1;
         end
         @(posedge clk);
         @(negedge clk);
         req_valid = 1'b0;
         req_mask = 8'd0;
+        repeat (4) @(negedge clk);
         checks = checks + 1;
         if (address_error !== 1'b1) begin
             $display("FAIL: wrong-lane did not set address_error");
