@@ -101,6 +101,7 @@ module tb_agu;
         integer row, col, p, m;
         integer y0, x0, iy, ix;
         integer exp_addr, exp_waddr;
+        integer setup_wait;
         reg [15:0] exp_zero;
         reg [15:0] exp_pmask;
         reg [7:0] exp_cmask;
@@ -133,6 +134,13 @@ module tb_agu;
         // One posedge with start=1 captures the config and starts the tile
         @(negedge clk);
         start = 1'b0;
+
+        // Wait for the 4-stage tile setup pipeline (req_valid stays low during setup)
+        setup_wait = 0;
+        while ((req_valid !== 1'b1) && (setup_wait < 32)) begin
+            @(negedge clk);
+            setup_wait = setup_wait + 1;
+        end
 
         for (b = 0; b < total_beats; b = b + 1) begin
             ic = b / kk;
