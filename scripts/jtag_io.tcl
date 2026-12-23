@@ -3,7 +3,10 @@ namespace eval dpu_io { variable transaction_id 0 }
 
 proc dpu_io::open_hardware {serial {bitstream ""}} {
     open_hw
-    connect_hw_server -url localhost:3121
+    if {[llength [get_hw_servers -quiet]] == 0} {
+        connect_hw_server -url localhost:3121
+    }
+    catch {close_hw_target -quiet}
     set matching {}
     foreach target [get_hw_targets] {
         if {[lindex [split $target /] end] eq $serial} { lappend matching $target }
